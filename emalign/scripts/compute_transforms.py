@@ -8,9 +8,9 @@ from inspect import signature
 
 from emalign.align_z.config import load_and_validate_configs
 from emalign.align_z.transform import (chain_transforms_path, compute_global_bbox, compute_transforms_stack,
-                                       last_valid_slice, shift_transforms)
+                                       last_valid_slice, merge_bbox, shift_transforms)
 from emalign.io.progress import get_mongo_client, get_mongo_db, wipe_progress
-from emalign.io.store import get_store_attributes, set_store_attributes
+from emalign.io.store import get_store_attributes, open_store, set_store_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +113,9 @@ def compute_dataset_transforms(
 
             config['num_workers'] = num_workers
             if not config.get('align_to_reference', False):
-                config['reference_path'] = prev_dataset
+                # Previous stack of the path. The root stack may start from the last slice of
+                # a rendered reference instead (reference_mode 'last')
+                config['reference_path'] = prev_dataset if prev_dataset is not None else config.get('reference_path')
             else:
                 # The closest slice before this stack may stand for its previous slice
                 # (compute_transforms_stack checks the distance)
@@ -157,7 +159,24 @@ def compute_dataset_transforms(
     logger.info('Placing all transforms onto the final canvas...')
     if bbox is None:
         raise RuntimeError('No stack has a valid transform, nothing can be placed in the output.')
+
+    root_config = dataset_configs[root_stack]
+    anchor_reference = (root_config.get('reference_path')
+                        if not root_config.get('align_to_reference', False) else None)
+    if anchor_reference is not None:
+        # The project started from a rendered reference and was chained in its frame. Including
+        # the reference in the canvas keeps that frame: the output is offset from the reference
+        # by the shift only (0 if the project does not go beyond the reference), in whole pixels.
+        reference = open_store(anchor_reference, mode='r')
+        ref_scale = get_store_attributes(reference)['resolution'][-1] / align_plan['yx_target_resolution']
+        ref_h, ref_w = np.array(reference.shape[1:]) * ref_scale
+        bbox = merge_bbox(bbox, (0., 0., float(ref_w), float(ref_h)))
+        bbox = (float(np.floor(bbox[0])), float(np.floor(bbox[1])), bbox[2], bbox[3])
+
     output_shape, (shift_y, shift_x) = compute_global_bbox(bbox)
+    if anchor_reference is not None:
+        logger.info(f'Reference origin in the output (y, x): ({shift_y:g}, {shift_x:g}) pixels at '
+                    f'{align_plan["yx_target_resolution"]} nm')
 
     destination_path = os.path.abspath(destination_path)
     zarr_path = os.path.dirname(destination_path)

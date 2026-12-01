@@ -116,7 +116,9 @@ def compute_transforms_stack(dataset_path,
       - no reference_path: the anchor is the first valid slice of this stack,
         it gets the identity transform and every slice follows the previous one.
       - reference_path: the anchor is the last valid slice of the reference,
-        then every slice still follows the previous one of this stack.
+        then every slice still follows the previous one of this stack. The reference is
+        the previous stack of the path, or a rendered dataset for the root stack
+        (reference_mode 'last' in prep_config_z).
       - reference_path + align_to_reference: every slice is aligned to its
         matching slice in the reference, found at z + reference_offset. If that
         slice is missing or blank, the slice is aligned to the previous valid slice
@@ -328,7 +330,10 @@ def compute_transforms_stack(dataset_path,
                 'ref_scale': ref_scale,
                 'match_scale': match_scale,
                 'raw_homography': True,  # Pairwise, not cumulative transforms
-                'first_z': int(first_z)
+                'first_z': int(first_z),
+                # Slice of the reference the first slice was aligned to, the flow uses the same one
+                'anchor_reference_z': (int(ref_slice['z']) if reference_path is not None
+                                       and not align_to_reference else None)
         })
         
 

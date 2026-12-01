@@ -19,7 +19,7 @@ from emalign.align_z.transform import (FROM_OTHER_STACK, NO_REF, TO_REFERENCE, c
 from emalign.io.utils import load_slice, load_reference_slice, warp_slice
 from emalign.arrays.utils import pad_to_shape
 from emalign.io.progress import get_mongo_client, get_mongo_db, log_progress, check_progress, format_timestamp
-from emalign.io.store import write_ndarray, open_store, get_store_attributes, set_store_attributes
+from emalign.io.store import find_ref_slice, write_ndarray, open_store, get_store_attributes, set_store_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -320,6 +320,7 @@ def compute_flow_stack(dataset_path,
                        reference_path=None,
                        reference_offset=0,
                        align_to_reference=False,
+                       reference_rendered=False,
                        ignore_slices=(),
                        project_name='OV',
                        mongodb_config_filepath=None,
@@ -335,6 +336,10 @@ def compute_flow_stack(dataset_path,
         it gets no flow and every slice follows the previous valid one.
       - reference_path: the anchor is the last non-empty slice of the reference,
         then every slice still follows the previous valid one of this stack.
+        The reference is the previous stack of the path, placed with its own final
+        transforms, or with reference_rendered a dataset that was already rendered
+        (reference_mode 'last' in prep_config_z): it lies in the frame the transforms
+        were chained in, so only the final shift of the transforms places it.
       - reference_path + align_to_reference: every slice is compared to its
         matching slice in the reference, found at z + reference_offset. Slices that had
         no reference for the transforms are compared to the slice of this stack they were
@@ -391,10 +396,16 @@ def compute_flow_stack(dataset_path,
         ref_scale = 1 if yx_target_resolution is None else ref_res / yx_target_resolution
         ref_flow_scale = scale * ref_scale
 
-        if not align_to_reference:
+        if not align_to_reference and not reference_rendered:
             # We only align to the last slice of the reference, as an anchor
             # Transforms are already at target scale so we only need to scale them for the flow
             ref_transforms = _read_final_transforms(zarr_path, os.path.basename(reference_path), scale)
+        elif not align_to_reference:
+            # Rendered reference, its frame is the one the transforms were chained in.
+            # Only the final shift (output frame) applies, in flow resolution pixels.
+            chained_attrs = get_store_attributes(
+                os.path.join(zarr_path, 'z_intermediate', 'transform_chained', dataset_name))
+            ref_transforms = shift_matrix(chained_attrs['shift_x'] * scale, chained_attrs['shift_y'] * scale)
         # else: ref_transforms is derived from this stack's transforms, see below
 
     z_min = local_z_min if local_z_min is not None else dataset.domain.inclusive_min[0]
@@ -540,9 +551,21 @@ def compute_flow_stack(dataset_path,
         elif not align_to_reference:
             # One slice for anchor and that's it
             # Get the last non-empty slice of the reference as anchor, as for the transforms
-            ref_slice = load_reference_slice(reference, reference_mask, None,
-                                             ref_flow_scale, reverse=True)
-            ref_slice = warp_slice(ref_slice, ref_transforms[ref_slice['z']], canvas_shape)
+            if reference_rendered:
+                # Same slice as for the transforms. A rendered reference may be large, only the
+                # part landing on the canvas is read
+                z_anchor = get_store_attributes(raw_trsf_path).get('anchor_reference_z')
+                if z_anchor is None:
+                    _, z_anchor = find_ref_slice(reference, None, reverse=True)
+                ref_slice = _load_reference_crop(reference, reference_mask, z_anchor,
+                                                 ref_flow_scale, ref_transforms, canvas_shape)
+                if ref_slice['empty']:
+                    raise RuntimeError(f'{dataset_name}: Slice {z_anchor} of the reference does not '
+                                       f'overlap the first slice of this stack.')
+            else:
+                ref_slice = load_reference_slice(reference, reference_mask, None,
+                                                 ref_flow_scale, reverse=True)
+                ref_slice = warp_slice(ref_slice, ref_transforms[ref_slice['z']], canvas_shape)
         # else: each slice gets its own ref slice in the loop below
 
         # Set attributes

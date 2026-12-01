@@ -377,6 +377,12 @@ def render_dataset(
     resolution = [Z_RESOLUTION, yx_res, yx_res]
     attrs = {'voxel_offset': [0, 0, 0], 'offset': [0, 0, 0],
              'resolution': resolution, 'voxel_size': resolution}
+    root_config = dataset_configs[root_stack]
+    if root_config.get('reference_path') and not root_config.get('align_to_reference', False):
+        # Started from the last slice of a rendered reference (reference_mode 'last'): where the
+        # origin of the reference lies in this output, in pixels of this output
+        attrs['anchor_reference'] = {'path': os.path.abspath(root_config['reference_path']),
+                                     'origin_yx': [trsf_attrs['shift_y'], trsf_attrs['shift_x']]}
     for store in (destination, destination_mask):
         set_store_attributes(store, (get_store_attributes(store) or {}) | attrs)
     if save_downsampled > 1:

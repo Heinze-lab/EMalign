@@ -153,7 +153,10 @@ def compute_dataset_flow(
 
             config['num_workers'] = num_workers
             if not config.get('align_to_reference', False):
-                config['reference_path'] = prev_dataset
+                # Previous stack of the path. The root stack may start from the last slice of
+                # a rendered reference instead (reference_mode 'last'), already in its final frame
+                config['reference_rendered'] = prev_dataset is None and config.get('reference_path') is not None
+                config['reference_path'] = prev_dataset if prev_dataset is not None else config.get('reference_path')
 
             # Compute flow at downsampled scale
             logger.info(dataset_name)
