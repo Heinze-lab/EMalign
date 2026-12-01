@@ -192,7 +192,7 @@ def align_stack_xy(output_path,
                                                         tm.tile_space,
                                                         overlap=overlap,
                                                         overlap_pad=80,
-                                                        overlap_cap=1000
+                                                        overlap_cap=3000
                                                     )
 
                 if overlap > SMALL_OVERLAP_THRESHOLD:
