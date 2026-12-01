@@ -87,6 +87,10 @@ if __name__ == '__main__':
                         help='After the step finishes, run the following steps of the pipeline until done. ' \
                              'Cores, --start-over and --wipe-progress are applied to all of them. ' \
                              'Must come before the step, e.g. run_alignment --run-to-end z flow -p PROJECT_DIR')
+    parser.add_argument('--check-status',
+                        dest='check_status',
+                        action='store_true',
+                        help='Print the status of the project (as scripts/project_status does) and exit without running anything.')
     steps = parser.add_subparsers(dest='alignment_step', required=False)
 
     # ---------- XY ----------
@@ -139,7 +143,18 @@ if __name__ == '__main__':
     auto_project_dir = args.pop('auto_project_dir')
     auto_num_workers = args.pop('auto_num_workers')
     run_to_end = args.pop('run_to_end')
+    check_status = args.pop('check_status')
     args.pop('gpu_id')  # Already applied before the imports
+
+    if check_status:
+        from emalign.scripts.project_status import project_status
+
+        # -p can be given before the step (auto_project_dir) or after it (project_dir)
+        status_project_dir = auto_project_dir or args.get('project_dir')
+        if status_project_dir is None:
+            parser.error('--check-status needs a project directory, e.g. run_alignment --check-status -p PROJECT_DIR')
+        project_status(status_project_dir)
+        raise SystemExit(0)
 
     if run_to_end:
         logging.info('The --run-to-end flag was set, so the pipeline will go ' \
