@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from emalign.align_z.params import CLEAN_DEFAULTS, MESH_DEFAULTS, check_step_config
 from emalign.align_z.config import add_config_metadata, get_fuse_config_dir, load_fuse_plan, validate_config_directory, CONFIG_VERSION
+from emalign.align_z.plan_html import write_plan_html
 from emalign.align_z.utils import compute_alignment_path, compute_dataset_bounds, get_ordered_datasets
 from emalign.io.store import get_store_attributes
 
@@ -136,7 +137,7 @@ def check_fuse_step(config_paths, datasets):
 
 def create_alignment_configs(datasets, z_offsets, output_configs_dir, config_z, reference_path,
                              reference_offset, destination_path, project_name, mongodb_config_filepath,
-                             yx_target_resolution, save_downsampled):
+                             yx_target_resolution, save_downsampled, reference_mode='match'):
     '''Create alignment configuration files for all datasets.
 
     Args:
@@ -144,8 +145,13 @@ def create_alignment_configs(datasets, z_offsets, output_configs_dir, config_z, 
         z_offsets: Array of z offsets for each dataset
         output_configs_dir: Directory to store config files
         config_z: Z alignment configuration dictionary
-        reference_path: Path to a reference zarr every dataset aligns to, or None
-        reference_offset: Z offset between each dataset and its reference slice
+        reference_path: Path to a reference zarr, or None
+        reference_offset: Z offset between each dataset and its reference slice (reference_mode 'match')
+        reference_mode: How the reference is used:
+            - 'match': every dataset aligns to the reference, slice by slice
+            - 'last': only the first slice of the root stack aligns to the last valid slice of the
+              reference, then datasets are aligned to each other as without reference. The reference
+              must be rendered (output of render_dataset), it is the previous stack of the root stack.
         destination_path: Path to output zarr
         project_name: Name of the project
         mongodb_config_filepath: Path to MongoDB config
@@ -164,9 +170,14 @@ def create_alignment_configs(datasets, z_offsets, output_configs_dir, config_z, 
     logger.info('Creating Z align configuration files...')
     logger.info(f'Configuration files will be stored at: \n    {output_configs_dir}\n')
 
-    if reference_path is None:
-        # There is no reference dataset, compute the paths between datasets. 
-        # Some stacks may be disconnected in some parts of the dataset
+    if reference_mode not in ('match', 'last'):
+        raise ValueError(f'Unknown reference mode: {reference_mode}. Choose from: match, last')
+    align_to_reference = reference_path is not None and reference_mode == 'match'
+
+    if not align_to_reference:
+        # Datasets are aligned to each other, compute the paths between datasets.
+        # Some stacks may be disconnected in some parts of the dataset.
+        # With reference_mode 'last', the reference only stands for the stack before the root stack.
         logger.info('Computing alignment path...')
         root_stack, paths, reverse_order, ds_bounds = compute_alignment_path(
             datasets, z_offsets, target_resolution=yx_target_resolution)
@@ -186,7 +197,8 @@ def create_alignment_configs(datasets, z_offsets, output_configs_dir, config_z, 
         'root_stack': root_stack,
         'destination_path': destination_path,
         'reference_path': reference_path,
-        'align_to_reference': reference_path is not None,
+        'reference_mode': reference_mode if reference_path is not None else None,
+        'align_to_reference': align_to_reference,
         'paths': paths,
         'reverse_order': reverse_order,
         'yx_target_resolution': yx_target_resolution,
@@ -214,8 +226,10 @@ def create_alignment_configs(datasets, z_offsets, output_configs_dir, config_z, 
                 'destination_path': destination_path,
                 'dataset_path': os.path.abspath(dataset.kvstore.path),
                 'dataset_name': dataset_name,
-                'reference_path': reference_path,
-                'align_to_reference': reference_path is not None,  # Every slice aligns to its match in the reference
+                # With reference_mode 'last', only the root stack starts from the reference, the
+                # others start from the previous stack of their path
+                'reference_path': reference_path if align_to_reference or dataset_name == root_stack else None,
+                'align_to_reference': align_to_reference,  # Every slice aligns to its match in the reference
                 'reference_offset': reference_offset + z_offset - ds_bounds[dataset_name][0],
                 'max_gap': config_z.get('max_gap', 2),  # Slices chained to a neighbour when the reference is missing
                 'alignment_path': path,
@@ -231,7 +245,8 @@ def create_alignment_configs(datasets, z_offsets, output_configs_dir, config_z, 
                 'mesh_config': mesh_config,
                 'warp_config': config_z['warp'],
                 'yx_target_resolution': yx_target_resolution,
-                'save_downsampled': save_downsampled
+                'save_downsampled': save_downsampled,
+                'ignore_slices': None,
             }
             config = add_config_metadata(config)
 
@@ -249,6 +264,7 @@ def prep_config_z(project_dir: str,
                   config_paths: List[str] = None,
                   reference_path: Optional[str] = None,
                   reference_offset: Optional[int] = 0,
+                  reference_mode: str = 'match',
                   destination_path: Optional[str] = None,
                   exclude: List[str] = None,
                   save_downsampled: float = 10,
@@ -259,6 +275,10 @@ def prep_config_z(project_dir: str,
         project_dir: Directory containing the project: config directory, and output zarr
         config_z_path: Path to Z alignment parameters config
         config_paths: List of paths to XY main config files (optional, derived from project_dir if not provided)
+        reference_path: Path to a reference zarr (optional)
+        reference_offset: Z offset between each dataset and its reference slice (reference_mode 'match')
+        reference_mode: 'match' to align every slice to its match in the reference, 'last' to align
+            only the first slice of the project to the last valid slice of a rendered reference
         destination_path: Path to output zarr (optional, derived from config if not provided)
         exclude: List of patterns to exclude from datasets
         save_downsampled: Downsampling factor for inspection store
@@ -315,6 +335,9 @@ def prep_config_z(project_dir: str,
             logger.info(f'Reference for alignment: {reference_path}')
             logger.info(f'Reference resolution: {res_ref}\n')
             logger.info(f'Reference XY resolution scaling: {res_ref[-1]/yx_target_resolution}')
+            if reference_mode == 'last':
+                logger.info('Reference mode: last. Only the first slice of the project is aligned to the '
+                            'last valid slice of the reference, the project is placed in its frame.')
         else:
             raise FileNotFoundError(f'Provided reference path does not exist: {reference_path}')
     
@@ -335,7 +358,7 @@ def prep_config_z(project_dir: str,
     root_stack, paths, reverse_order = create_alignment_configs(
         datasets, z_offsets, output_configs_dir, config_z, reference_path, reference_offset,
         destination_path, project_name, mongodb_config_filepath,
-        yx_target_resolution, save_downsampled
+        yx_target_resolution, save_downsampled, reference_mode
     )
 
     # Validate created configs
@@ -349,6 +372,13 @@ def prep_config_z(project_dir: str,
         for error in errors:
             logger.error(error)
         raise RuntimeError('Created configuration files are invalid')
+
+    try:
+        html_path = write_plan_html(output_configs_dir)
+        logger.info(f'Alignment plan overview: {html_path}')
+    except Exception as e:
+        # The overview is a convenience, the configs are valid without it
+        logger.warning(f'Could not write the alignment plan overview: {e}')
 
     logger.info(f'Config version: {CONFIG_VERSION}')
     logger.info(f'Root stack: {root_stack}')
@@ -394,14 +424,24 @@ def add_parser_arguments(parser):
                         dest='reference_path',
                         type=str,
                         default=None,
-                        help='Path to an existing zarr to use as reference for alignment.'
-                             'Each dataset will be aligned to this reference instead of to each other. Default: No reference, use previous slice of same dataset')
+                        help='Path to an existing zarr to use as reference for alignment. '
+                             'See --reference-mode for how it is used. Default: No reference, use previous slice of same dataset')
     parser.add_argument('--reference-offset',
                         metavar='REFERENCE_OFFSET',
                         dest='reference_offset',
                         type=int,
                         default=0,
-                        help='Z offset between each dataset and its corresponding reference slice. Default: 0')
+                        help='Z offset between each dataset and its corresponding reference slice. '
+                             'Only used with --reference-mode match. Default: 0')
+    parser.add_argument('--reference-mode',
+                        dest='reference_mode',
+                        type=str,
+                        choices=['match', 'last'],
+                        default='match',
+                        help='How the reference is used. match: every slice is aligned to its matching slice '
+                             'in the reference. last: only the first slice of the project is aligned to the '
+                             'last valid slice of the reference, as for consecutive stacks of the same project. '
+                             'The reference must then be a rendered (finished) dataset. Default: match')
     parser.add_argument('--exclude',
                         metavar='EXCLUDE',
                         dest='exclude',
