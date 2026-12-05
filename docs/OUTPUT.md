@@ -20,6 +20,7 @@ project_dir/
     │   └── fuse_<zmin>_<zmax>_<i>.json
     └── z_config/
         ├── 00_align_plan.json
+        ├── 00_align_plan.html
         └── z_<dataset_name>.json
 ```
 
@@ -33,6 +34,7 @@ project_dir/
 
 `z_config` contains all configuration files necessary for Z alignment.
 * `00_align_plan.json` contains ordered lists of datasets that are neighbors along the Z axis and should therefore be aligned to each other. 
+* `00_align_plan.html` is an html page showing the alignment plan as a tree. It can help debugging by showing all config parameters in one place, or by making it easier to find slices of an intermediate dataset in the destination stack.
 * `z_<dataset_name>.json` are one configuration file per stack. They each contain parameters required by SOFIMA for flow computations, mesh relaxation, and rendering. 
 
 For more details about the content of configuration files, see the dedicated [docs](CONFIG.md).
@@ -118,3 +120,13 @@ At each step, every slice of the project logs a document in a MongoDB database t
 Each dataset defined during the XY alignment step then creates its own collection `<dataset_name>` containing one document per step and per slice. Every document contains at least the key `step_name` to point to the pipeline step that produced it. 
 
 When a job is interrupted and started over, a check of the database ensures that no slice is processed twice, and computations thus start where the job was left off. The `--start-over` flag starts by wiping every progress document for the corresponding step so that every slice is processed from scratch. To reprocess only some stacks, use `--wipe-progress <dataset_name> ...` instead, which wipes the progress of these stacks only. 
+
+# Converting output
+
+All image data produced by the pipeline is written in the zarr format. However certain applications may require different formats such as TIF or image pyramid. 
+Scripts dedicated to performing the conversion exist [here](../emalign/io/convert).
+
+* `zarr_to_pyramid.py`: convert a zarr container to the image pyramid format required by catmaid. Info files are written to the pyramid's root for logging (`info_pyramid.json`) or specifically for CAVE (`info`).
+* `zarr_to_tif.py`: convert a zarr container to one TIFF file per slice. 
+
+Use the `--help` flags for processing options.
