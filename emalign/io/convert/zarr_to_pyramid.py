@@ -10,6 +10,7 @@ import shutil
 import sys
 
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from PIL import Image
 from tqdm.asyncio import tqdm
 
@@ -248,7 +249,9 @@ def dataset_to_pyramid(dataset_path: str,
                        rotation_center: tuple = None,
                        downsampled_factor: int = 10, 
                        downsampled_dataset_prefix: str = '10x_',
-                       jpeg_quality: int = 90) -> None:
+                       jpeg_quality: int = 90,
+                       keep_indices: bool = False
+                       ) -> None:
     '''
     Convert a zarr dataset to image pyramid tiles.
     
@@ -267,6 +270,8 @@ def dataset_to_pyramid(dataset_path: str,
         downsampled_factor: Factor of downsampled reference dataset
         downsampled_dataset_prefix: Prefix of downsampled reference dataset
         jpeg_quality: JPEG compression quality (0-100)
+        keep_indices: Whether to keep existing slice indices. If False, slices will be 
+            written starting from zero or the lowest free index in the output directory
     '''
 
     if downsample_factor != 2:
@@ -335,6 +340,15 @@ def dataset_to_pyramid(dataset_path: str,
     dataset_sync = dataset_sync[slice_range[0]:slice_range[1], minpt[0]:maxpt[0], minpt[1]:maxpt[1]]
     bbox = slice_range + list(map(int, [minpt[0],maxpt[0],minpt[1],maxpt[1]]))
 
+    # Find the lowest index for a new slice appended to existing ones
+    # This will be used if indices are not to be kept
+    existing_slices = [int(p.name) for p in Path(output_path).glob('[0-9]*/') if p.name.isdigit()]
+    start_index = max(existing_slices) + 1 if existing_slices else 0
+    if keep_indices:
+        logging.info('Existing slices indices will be conserved.')
+    else:
+        logging.info(f'Output indices will start at {start_index}.')
+
     # TPE for writing tiles in parallel
     tile_executor = ThreadPoolExecutor(max_workers=num_threads)
     
@@ -395,7 +409,11 @@ def dataset_to_pyramid(dataset_path: str,
                         
                         # Write tiles, starting from slice zero because that's what catmaid wants
                         pbar.set_description('Writing pyramid...')
-                        write_pyramid_tiles(pyramid, z - slice_range[0], output_path, tile_shape, 
+
+                        # If we don't keep indices, let's just append slices to the existing ones
+                        idx = z if keep_indices else z - slice_range[0] + start_index
+
+                        write_pyramid_tiles(pyramid, idx, output_path, tile_shape, 
                                             jpeg_quality, executor=tile_executor)
                     
                     pbar.update(1)
@@ -497,6 +515,8 @@ def dataset_to_pyramid(dataset_path: str,
         'duplicate_missing_slices': duplicate_missing_slices,
         'duplicated_slices': copy_from,
         'original_offset_xyz': voxel_offset,
+        'keep_indices': keep_indices,
+        'start_index': start_index,
         'bbox': bbox
     }
     
@@ -584,6 +604,11 @@ if __name__ == '__main__':
                         type=int,
                         default=90,
                         help='JPEG quality 0-100 (default: 90)')
+    parser.add_argument('--keep-indices',
+                        dest='keep_indices',
+                        default=False,
+                        action='store_true',
+                        help='Keep existing slice indices (default: lowest indices non-existing at destination are used')
 
     args = parser.parse_args()
     dataset_to_pyramid(**vars(args))
