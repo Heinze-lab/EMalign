@@ -44,7 +44,7 @@ Alignment can be split into two major steps:
 
 Run alignment with the `run_alignment.py` script. Every step takes the project directory (`-p`), where configurations, progress and outputs are kept. Use `--help` on any step for its full list of options.
 
-See docs about the resulting outputs [here](docs/OUTPUT.md).
+Learn about the resulting outputs [here](docs/OUTPUT.md).
 
 ### Step by step
 
@@ -76,24 +76,9 @@ python run_alignment.py -g 0 -p /path/to/project_dir -c 4
 Check where a project stands with:
 
 ```bash
-python scripts/project_status.py -p /path/to/project_dir
+python run_alignment.py -p /path/to/project_dir --check-status
 ```
 
-### Inspect results
-
-Data can be inspected at any stage through your browser with Neuroglancer:
-
-```bash
-python inspect_dataset.py -d /path/to/output.zarr/dataset
-```
-
-Pointing -d to the container root shows the final output if it exists, otherwise all XY aligned stacks. It can also point to a single dataset or to xy_intermediate. 
-Open the printed link into a browser to open a Neuroglancer viewer. The data will appear once loaded into memory. 
-
-* `--bbox` min_z max_z [min_y max_y min_x max_x]: only load part of the data. Data is loaded into memory, so prefer this or the downsampled output (10x_<project_name>) for large datasets.
-* `--mode all_ds_xy_first_z`: only show the first slice of each XY stack, a quick check of stitching.
-* `--print-shape`: only print the dataset shape and exit.
-* `--port`: Neuroglancer port (default: 55555). The viewer is bound to localhost, so forward the port when working on a remote machine.
 
 ### Flags
 
@@ -117,9 +102,38 @@ Main flags used by `run_alignment.py`. Run `python run_alignment.py <step> <subs
 | `--start-over` | `xy align`, `z transform`, `z flow`, `z render` | Wipe all progress and restart. |
 | `--wipe-progress` | `xy align`, `xy fuse`, `z transform`, `z flow`, `z render` | Wipe progress of specific stack(s) before starting. |
 
-## Configuration
+### Configuration
 
 Documentation about configuration files can be found [here](docs/CONFIG.md).
+
+
+## Inspect results
+
+Data can be inspected at any stage through your browser with Neuroglancer:
+
+```bash
+python inspect_dataset.py -d /path/to/output.zarr/dataset
+```
+
+Pointing `-d` to the container root shows the final output if it exists, otherwise all available XY aligned stacks will be shown for inspection. It can also point to a single dataset or to xy_intermediate. 
+Open the printed link into a browser to open a Neuroglancer viewer. The data will appear once loaded into memory. 
+
+* `--bbox` min_z max_z [min_y max_y min_x max_x]: only load part of the data.
+* `--mode all_ds_xy_first_z`: only show the first slice of each XY stack, a quick check of stitching.
+* `--print-shape`: only print the dataset shape and exit.
+* `--port`: Neuroglancer port (default: 55555). The viewer is bound to localhost, so forward the port when working on a remote machine.
+
+### Tips
+
+The final output is a massive stack that is unlikely to fit into memory. You can still inspect it easily in two ways:
+* Load the downsampled version of the dataset, written by the pipeline with a downsampling factor of 10 by default:
+```bash
+python inspect_dataset.py -d /path/to/output.zarr/10x_dataset
+```
+* Load a small patch of the full resolution data. This patch can be aligned with the stack's chunk size (by default, 1024) to make loading more efficient and faster:
+```bash
+python inspect_dataset.py -d /path/to/output.zarr/dataset --bbox 0 10000 1024 2048 1024 2048
+```
 
 ## License
 
