@@ -34,4 +34,8 @@ html_theme_options = {
     'external_links': [
         {'name': '← Project home', 'url': 'https://heinze-lab.github.io/vem-toolkit.github.io/'},
     ],
+    "logo": {
+        "image_light": "assets/emalign_logo_light_colored.svg",
+        "image_dark": "assets/emalign_logo_dark_colored.svg",
+    },
 }
